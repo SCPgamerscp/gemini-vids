@@ -1,0 +1,16 @@
+{
+  "name": "Gemini x Google Vids HTTPS MCP",
+  "build": {
+    "dockerfile": "../Dockerfile",
+    "context": ".."
+  },
+  "forwardPorts": [8080],
+  "portsAttributes": {
+    "8080": {
+      "label": "Gemini Vids HTTPS MCP & Dashboard",
+      "onAutoForward": "openBrowser",
+      "visibility": "public"
+    }
+  },
+  "postAttachCommand": "bash /usr/local/bin/entrypoint.sh"
+}

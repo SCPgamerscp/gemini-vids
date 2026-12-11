@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Gemini × Google Vids Studio — HTTPS MCP</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- Login Overlay -->
+  <div id="login-screen" class="login-overlay hidden">
+    <div class="login-card">
+      <div class="brand-pill">Gemini × Google Vids MCP</div>
+      <h1>ダッシュボードにログイン</h1>
+      <p>リモートChrome操作・承認キュー・実行ログを保護しています。サーバーに設定した管理パスコード（<code>ADMIN_PASSCODE</code>）を入力してください。</p>
+      <div id="login-error" class="alert error hidden"></div>
+      <form id="login-form">
+        <label for="login-passcode">管理パスコード</label>
+        <input id="login-passcode" type="password" placeholder="パスコードを入力" autocomplete="current-password" required />
+        <button type="submit" class="btn primary full">ログイン</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- App Shell -->
+  <div id="app-shell" class="app-shell hidden">
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="logo-mark">GV</div>
+        <div>
+          <div class="app-title">Gemini × Google Vids</div>
+          <div class="app-subtitle">HTTPS MCP Gateway & Auto-Edit Studio</div>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <span id="sse-pill" class="pill muted">SSE 接続中…</span>
+        <span id="bridge-pill" class="pill muted">vids-mcp 確認中</span>
+        <button id="copy-mcp-top" class="btn small primary">MCP URLをコピー</button>
+        <button id="logout-btn" class="btn small ghost hidden">ログアウト</button>
+      </div>
+    </header>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="setup">1. 接続 & ログイン</button>
+      <button class="tab" data-tab="plans">
+        2. 編集プラン承認
+        <span id="pending-badge" class="badge-count hidden">0</span>
+      </button>
+      <button class="tab" data-tab="monitor">3. ログ & スクショ</button>
+      <button class="tab" data-tab="templates">4. テンプレート</button>
+    </nav>
+
+    <main class="content">
+      <!-- TAB 1: Setup & Remote Chrome Login -->
+      <section id="tab-setup" class="tab-panel active">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-header">
+              <h2>Geminiアプリ接続用 HTTPS MCP URL</h2>
+              <span id="auth-mode-pill" class="pill info">OAuth 2.1</span>
+            </div>
+            <p class="muted-text">
+              PCやスマホの <strong>Gemini Webアプリ（gemini.google.com）</strong> で一度登録すると、スマホのGeminiアプリからもそのままGoogle Vidsを自動編集できます。
+            </p>
+            <div class="copy-box">
+              <code id="mcp-url-display">読み込み中...</code>
+              <button id="copy-mcp-btn" class="btn small primary">コピー</button>
+            </div>
+            <ol class="steps-list">
+              <li><strong>gemini.google.com</strong> を開き、左メニューの <strong>設定 → 連携アプリ（Connected Apps）</strong> を開く</li>
+              <li>「カスタムアプリ」の <strong>カスタムアプリを追加（Add a custom app）</strong> を押す</li>
+              <li>上の <strong>HTTPS MCP URL</strong> を貼り付けて「次へ」を押す（OAuth 2.1 DCR で自動構成されます）</li>
+              <li>認可画面で <code>ADMIN_PASSCODE</code> を入力して許可すると完了！</li>
+            </ol>
+            <div class="mini-stats">
+              <div><span class="label">MCPツール数</span><strong id="stat-tools">-</strong></div>
+              <div><span class="label">OAuth認可済みクライアント</span><strong id="stat-clients">-</strong></div>
+              <div><span class="label">Chrome状態</span><strong id="stat-chrome">-</strong></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2>Google Vids ブラウザログイン（ローカルPC不要）</h2>
+              <span id="vids-login-pill" class="pill muted">未確認</span>
+            </div>
+            <p class="muted-text">
+              クラウド上の Chrome をこの画面から直接操作して Google アカウントにログインできます。一度ログインすればセッションは保持されます。
+            </p>
+            <div class="btn-row">
+              <button id="btn-launch-chrome" class="btn primary">Chromeを起動</button>
+              <button id="btn-check-vids" class="btn secondary">Vids状態を確認</button>
+              <button id="btn-check-plan" class="btn secondary">プラン枠を確認</button>
+              <button id="btn-capture-shot" class="btn ghost">画面キャプチャ</button>
+            </div>
+            <div id="vids-status-output" class="code-box hidden"></div>
+
+            <div class="vnc-section">
+              <div class="vnc-toolbar">
+                <strong>リモートChrome画面 (noVNC)</strong>
+                <div class="btn-row compact">
+                  <button id="btn-toggle-vnc" class="btn small primary">リモートブラウザを開く</button>
+                  <a id="link-vnc-full" class="btn small ghost" href="/vnc/vnc.html?autoconnect=true&resize=scale&path=vnc/websockify" target="_blank" rel="noopener">別タブで開く ↗</a>
+                </div>
+              </div>
+              <div id="vnc-unavailable" class="alert warn hidden">
+                現在 noVNC は未起動です（Dockerクラウド環境で起動するとここから直接Googleログインできます）。
+              </div>
+              <div id="vnc-container" class="vnc-frame-wrap hidden">
+                <iframe id="vnc-iframe" title="Remote Chrome for Google Vids" allow="clipboard-read; clipboard-write"></iframe>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: Edit Plans & Approval -->
+      <section id="tab-plans" class="tab-panel">
+        <div class="section-head">
+          <div>
+            <h2>自動編集プラン & 承認キュー</h2>
+            <p class="muted-text">Geminiが提案した編集プランはAI枠を消費する前にここへ届きます。Geminiチャットで「OK」と答えるか、下の承認ボタンで自動編集を開始します。</p>
+          </div>
+          <div class="btn-row compact">
+            <button id="btn-refresh-plans" class="btn small secondary">更新</button>
+          </div>
+        </div>
+        <div id="plans-list" class="stack"></div>
+      </section>
+
+      <!-- TAB 3: Live Monitor, Logs & Screenshots -->
+      <section id="tab-monitor" class="tab-panel">
+        <div class="grid-2-wide">
+          <div class="card">
+            <div class="card-header">
+              <h2>ツール実行ログ（リアルタイム）</h2>
+              <button id="btn-refresh-logs" class="btn small ghost">更新</button>
+            </div>
+            <div id="logs-list" class="logs-list"></div>
+          </div>
+
+          <div class="stack">
+            <div class="card">
+              <div class="card-header">
+                <h2>スクリーンショット</h2>
+                <button id="btn-capture-shot-2" class="btn small primary">今のVids画面を撮影</button>
+              </div>
+              <div id="screenshots-grid" class="shots-grid"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h2>書き出し動画・生成ファイル</h2>
+                <button id="btn-refresh-outputs" class="btn small ghost">更新</button>
+              </div>
+              <div id="outputs-list" class="outputs-list"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: Video Templates -->
+      <section id="tab-templates" class="tab-panel">
+        <div class="section-head">
+          <div>
+            <h2>動画テンプレート / プリセット</h2>
+            <p class="muted-text">ワンタップでGemini用プロンプトをコピーし、スマホやWebのGeminiに貼るだけでプラン提案→自動編集を始められます。</p>
+          </div>
+        </div>
+        <div id="templates-grid" class="templates-grid"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Lightbox Modal -->
+  <div id="lightbox" class="lightbox hidden">
+    <button id="lightbox-close" class="lightbox-close" aria-label="閉じる">✕</button>
+    <img id="lightbox-img" alt="Screenshot preview" />
+    <div id="lightbox-caption" class="lightbox-caption"></div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

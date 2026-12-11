@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: gemini-vids-mcp
+    runtime: docker
+    plan: standard
+    healthCheckPath: /health
+    disk:
+      name: gemini-vids-data
+      mountPath: /data
+      sizeGB: 10
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: AUTH_MODE
+        value: oauth
+      - key: ADMIN_PASSCODE
+        generateValue: true
+      - key: DATA_DIR
+        value: /data
+      - key: VIDS_MCP_CHROME
+        value: /usr/bin/chromium

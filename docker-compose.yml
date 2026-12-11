@@ -1,0 +1,19 @@
+services:
+  gemini-vids:
+    build: .
+    ports:
+      - "${PORT:-8080}:8080"
+    environment:
+      PORT: "8080"
+      AUTH_MODE: "${AUTH_MODE:-oauth}"
+      ADMIN_PASSCODE: "${ADMIN_PASSCODE:-changeme-1234}"
+      PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-}"
+      DATA_DIR: "/data"
+      VIDS_MCP_CHROME: "/usr/bin/chromium"
+    volumes:
+      - gemini_vids_data:/data
+    shm_size: "2gb"
+    restart: unless-stopped
+
+volumes:
+  gemini_vids_data:

@@ -24,6 +24,19 @@ export interface ActivityLogEntry {
   screenshots: string[];
 }
 
+export interface HttpRequestLogEntry {
+  id: string;
+  timestamp: string;
+  method: string;
+  path: string;
+  status: number;
+  durationMs: number;
+  host: string;
+  userAgent: string;
+  authKind: "none" | "bearer" | "basic" | "cookie";
+  note?: string;
+}
+
 export interface MediaAsset {
   id: string;
   name: string;
@@ -41,7 +54,9 @@ const AUDIO_EXTS = new Set([".wav", ".mp3", ".m4a", ".ogg"]);
 
 export class ActivityStore extends EventEmitter {
   private logs: ActivityLogEntry[] = [];
+  private httpLogs: HttpRequestLogEntry[] = [];
   private readonly maxLogs = 200;
+  private readonly maxHttpLogs = 120;
   private knownAssetPaths = new Map<string, string>(); // assetId -> absolutePath
 
   startTool(params: {
@@ -96,6 +111,29 @@ export class ActivityStore extends EventEmitter {
 
     this.emit("event", { type: "tool_end", entry });
     return entry;
+  }
+
+  recordHttpRequest(params: Omit<HttpRequestLogEntry, "id" | "timestamp">): HttpRequestLogEntry {
+    const entry: HttpRequestLogEntry = {
+      id: `req-${randomUUID().slice(0, 8)}`,
+      timestamp: new Date().toISOString(),
+      ...params,
+    };
+    this.httpLogs.unshift(entry);
+    if (this.httpLogs.length > this.maxHttpLogs) {
+      this.httpLogs.length = this.maxHttpLogs;
+    }
+    this.emit("event", { type: "http_request", entry });
+    return entry;
+  }
+
+  getHttpLogs(limit = 60): HttpRequestLogEntry[] {
+    return this.httpLogs.slice(0, limit);
+  }
+
+  clearHttpLogs(): void {
+    this.httpLogs = [];
+    this.emit("event", { type: "http_request_cleared" });
   }
 
   getLogs(limit = 80): ActivityLogEntry[] {

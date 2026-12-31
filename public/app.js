@@ -856,16 +856,22 @@ $("#btn-toggle-vnc").addEventListener("click", () => {
 });
 
 // Remote Chrome Direct Paste & Clipboard Controls
+function setPasteStatus(msg, kind = "info") {
+  const box = $("#paste-status");
+  box.textContent = msg;
+  box.className = `paste-status ${kind}`;
+}
+
 $("#btn-toggle-paste-mask").addEventListener("click", () => {
   const input = $("#chrome-paste-input");
-  const showing = input.type === "text";
-  input.type = showing ? "password" : "text";
-  $("#btn-toggle-paste-mask").textContent = showing ? "表示切替" : "伏せ字にする";
+  const isPassword = input.type === "password";
+  input.type = isPassword ? "text" : "password";
+  $("#btn-toggle-paste-mask").textContent = isPassword ? "パスワード伏せ字" : "文字を表示";
 });
 
 async function sendTextToRemoteChrome(text, pressEnter = false) {
   if (!text) {
-    showToast("入力するテキストを貼り付けてください");
+    setPasteStatus("入力するテキストを上欄に貼り付けてください。", "err");
     $("#chrome-paste-input").focus();
     return;
   }
@@ -873,15 +879,21 @@ async function sendTextToRemoteChrome(text, pressEnter = false) {
   const btnEnter = $("#btn-chrome-paste-enter");
   btn.disabled = true;
   btnEnter.disabled = true;
+  setPasteStatus("⏳ リモートChromeへ送信中…", "info");
   try {
-    await api("/api/chrome/paste", {
+    const res = await api("/api/chrome/paste", {
       method: "POST",
       body: JSON.stringify({ text, pressEnter }),
     });
     $("#chrome-paste-input").value = "";
-    showToast(pressEnter ? "リモートChromeへ入力＋Enterしました！" : "リモートChromeへ入力しました！");
+    const targetInfo = [res.field, res.tabTitle || res.tabUrl].filter(Boolean).join(" / ");
+    const msg = `✅ ${pressEnter ? "入力＋Enter完了" : "入力完了"}${targetInfo ? ` (${targetInfo})` : ""}`;
+    setPasteStatus(msg, "ok");
+    showToast(msg);
   } catch (err) {
-    showToast(`入力エラー: ${err.message}`);
+    const msg = `❌ 入力エラー: ${err.message}`;
+    setPasteStatus(msg, "err");
+    showToast(msg);
   } finally {
     btn.disabled = false;
     btnEnter.disabled = false;
@@ -904,25 +916,49 @@ $("#btn-chrome-clipboard-paste").addEventListener("click", async () => {
     }
     const text = await navigator.clipboard.readText();
     if (!text) {
-      showToast("クリップボードが空です");
+      setPasteStatus("クリップボードが空です。", "err");
       return;
     }
     await sendTextToRemoteChrome(text, false);
   } catch {
     $("#chrome-paste-input").focus();
-    showToast("入力欄にペーストしてから「リモートChromeへ入力」を押してください");
+    setPasteStatus("ブラウザ制限のため自動読み取りできませんでした。上の入力欄に手動ペーストして「リモートChromeへ入力」を押してください。", "info");
+  }
+});
+
+$("#btn-chrome-open-url").addEventListener("click", async () => {
+  const url = $("#chrome-paste-input").value.trim();
+  if (!url) {
+    setPasteStatus("移動したい URL を上の入力欄に貼り付けてください。", "err");
+    $("#chrome-paste-input").focus();
+    return;
+  }
+  setPasteStatus("⏳ リモートChromeで URL を開いています…", "info");
+  try {
+    const res = await api("/api/chrome/navigate", {
+      method: "POST",
+      body: JSON.stringify({ url }),
+    });
+    $("#chrome-paste-input").value = "";
+    setPasteStatus(`✅ 移動しました: ${res.url}`, "ok");
+  } catch (err) {
+    setPasteStatus(`❌ URL移動エラー: ${err.message}`, "err");
   }
 });
 
 async function sendRemoteChromeKey(action, label) {
+  setPasteStatus(`⏳ ${label} を送信中…`, "info");
   try {
     await api("/api/chrome/key", {
       method: "POST",
       body: JSON.stringify({ action }),
     });
+    setPasteStatus(`✅ ${label} を送信しました`, "ok");
     showToast(`${label} を送信しました`);
   } catch (err) {
-    showToast(`キー送信エラー: ${err.message}`);
+    const msg = `❌ キー送信エラー: ${err.message}`;
+    setPasteStatus(msg, "err");
+    showToast(msg);
   }
 }
 
@@ -930,15 +966,17 @@ $("#btn-chrome-key-enter").addEventListener("click", () => sendRemoteChromeKey("
 $("#btn-chrome-key-clear").addEventListener("click", () => sendRemoteChromeKey("select_all_clear", "全選択削除"));
 
 $("#btn-chrome-copy-out").addEventListener("click", async () => {
+  setPasteStatus("⏳ リモートChromeからテキストを取得中…", "info");
   try {
     const res = await api("/api/chrome/clipboard");
     if (!res.text) {
-      showToast("リモートChrome側でコピー済み/選択中のテキストが見つかりませんでした");
+      setPasteStatus("リモートChrome側でコピー済み/選択中のテキストが見つかりませんでした。", "info");
       return;
     }
     await copyText(res.text, "リモートChromeのテキストをコピーしました！");
+    setPasteStatus(`✅ コピーしました (${res.text.length} 文字)`, "ok");
   } catch (err) {
-    showToast(`取得エラー: ${err.message}`);
+    setPasteStatus(`❌ 取得エラー: ${err.message}`, "err");
   }
 });
 

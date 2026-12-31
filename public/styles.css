@@ -419,6 +419,20 @@ body {
   margin-bottom: 6px;
   font-size: 12.8px;
 }
+.paste-status {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  font-size: 12px;
+  line-height: 1.45;
+  word-break: break-word;
+  border: 1px solid var(--border);
+  background: rgba(15, 23, 42, 0.8);
+  color: #cbd5e1;
+}
+.paste-status.ok { border-color: rgba(34, 197, 94, 0.45); color: #86efac; background: rgba(34, 197, 94, 0.1); }
+.paste-status.err { border-color: rgba(239, 68, 68, 0.5); color: #fecaca; background: rgba(239, 68, 68, 0.12); }
+.paste-status.info { border-color: rgba(59, 130, 246, 0.45); color: #93c5fd; }
 .vnc-frame-wrap {
   width: 100%;
   aspect-ratio: 16 / 10;

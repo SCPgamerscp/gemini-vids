@@ -165,15 +165,15 @@
                 <div class="paste-bar">
                   <div class="paste-bar-head">
                     <strong>簡単コピペ・直接入力（メール / パスワード / 2段階認証コード対応）</strong>
-                    <button id="btn-toggle-paste-mask" type="button" class="btn small ghost">表示切替</button>
+                    <button id="btn-toggle-paste-mask" type="button" class="btn small ghost">パスワード伏せ字</button>
                   </div>
                   <p class="muted-text small-margin">
-                    リモートChrome上で入力欄をクリックしてから、下に貼り付けて送信するとそのまま入力されます（入力内容はログに保存されません）。
+                    下に貼り付けて「リモートChromeへ入力」を押すと、表示中の入力欄（メール・パスワード等）へ自動でフォーカス＆入力されます（入力内容はログに保存されません）。
                   </p>
                   <form id="chrome-paste-form" class="inline-form">
                     <input
                       id="chrome-paste-input"
-                      type="password"
+                      type="text"
                       placeholder="ここにコピペ（メール・パスワード・確認コード・URLなど）"
                       autocomplete="off"
                       autocapitalize="off"
@@ -184,10 +184,12 @@
                   <div class="btn-row compact">
                     <button type="button" id="btn-chrome-paste-enter" class="btn small secondary">入力＋Enter</button>
                     <button type="button" id="btn-chrome-clipboard-paste" class="btn small secondary">クリップボードから1タップ貼付</button>
+                    <button type="button" id="btn-chrome-open-url" class="btn small ghost">URLを開く</button>
                     <button type="button" id="btn-chrome-key-enter" class="btn small ghost">Enter</button>
                     <button type="button" id="btn-chrome-key-clear" class="btn small ghost">全選択削除</button>
                     <button type="button" id="btn-chrome-copy-out" class="btn small ghost">Chromeからコピー</button>
                   </div>
+                  <div id="paste-status" class="paste-status hidden"></div>
                 </div>
 
                 <div id="vnc-container" class="vnc-frame-wrap hidden">

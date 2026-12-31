@@ -34,9 +34,16 @@ if ! pgrep -x fluxbox >/dev/null 2>&1; then
   fluxbox >/tmp/fluxbox.log 2>&1 &
 fi
 
+# Synchronize X11 CUT_BUFFER0 (used by x11vnc/noVNC) with CLIPBOARD & PRIMARY (used by Chromium Ctrl+V)
+if command -v autocutsel >/dev/null 2>&1 && ! pgrep -x autocutsel >/dev/null 2>&1; then
+  echo "[entrypoint] Starting autocutsel for noVNC <-> Chromium clipboard sync..."
+  autocutsel -fork >/tmp/autocutsel-clip.log 2>&1 || true
+  autocutsel -selection PRIMARY -fork >/tmp/autocutsel-prim.log 2>&1 || true
+fi
+
 if ! pgrep -x x11vnc >/dev/null 2>&1; then
   echo "[entrypoint] Starting x11vnc on 127.0.0.1:5900..."
-  x11vnc -display "${DISPLAY}" -forever -shared -nopw -localhost -rfbport 5900 >/tmp/x11vnc.log 2>&1 &
+  x11vnc -display "${DISPLAY}" -forever -shared -nopw -localhost -xkb -rfbport 5900 >/tmp/x11vnc.log 2>&1 &
 fi
 
 if ! pgrep -f "websockify.*6080" >/dev/null 2>&1; then

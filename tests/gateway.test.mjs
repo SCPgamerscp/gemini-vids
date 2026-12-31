@@ -383,4 +383,34 @@ test("Dashboard manual Gemini client lifecycle, OAuth self-diagnostics, and live
   const httpLogs = await httpLogsRes.json();
   assert.ok(httpLogs.logs.length > 0, "Should capture OAuth and MCP HTTP requests");
   assert.ok(httpLogs.logs.some((l) => l.path === "/mcp" && l.method === "HEAD"));
+
+  // Remote Chrome paste/key/clipboard endpoints require auth and validate input
+  const unauthPaste = await fetch(`${baseUrl}/api/chrome/paste`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text: "secret" }),
+  });
+  assert.equal(unauthPaste.status, 401);
+
+  const emptyPaste = await fetch(`${baseUrl}/api/chrome/paste`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ text: "" }),
+  });
+  assert.equal(emptyPaste.status, 400);
+
+  const badKey = await fetch(`${baseUrl}/api/chrome/key`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "invalid_key" }),
+  });
+  assert.equal(badKey.status, 400);
+
+  const clipOut = await fetch(`${baseUrl}/api/chrome/clipboard`, {
+    headers: { Cookie: cookie },
+  });
+  assert.equal(clipOut.status, 200);
+  const clipData = await clipOut.json();
+  assert.equal(clipData.ok, true);
+  assert.equal(typeof clipData.text, "string");
 });

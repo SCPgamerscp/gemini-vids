@@ -20,6 +20,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     x11vnc \
     novnc \
     websockify \
+    autocutsel \
+    xclip \
+    xdotool \
     fonts-noto-cjk \
     fonts-liberation \
     && rm -rf /var/lib/apt/lists/*

@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { config } from "../config.js";
@@ -27,6 +27,14 @@ export interface ChromeStatus {
   signedInLikely: boolean;
 }
 
+interface CdpPageTarget {
+  id: string;
+  type?: string;
+  title?: string;
+  url?: string;
+  webSocketDebuggerUrl?: string;
+}
+
 export function findChromeExecutable(): string | null {
   return CHROME_CANDIDATES.find((p) => existsSync(p)) ?? null;
 }
@@ -40,6 +48,14 @@ export async function isNovncReachable(): Promise<boolean> {
   }
 }
 
+function getDisplayEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  if (!env.DISPLAY && process.platform === "linux") {
+    env.DISPLAY = ":99";
+  }
+  return env;
+}
+
 export async function getChromeStatus(): Promise<ChromeStatus> {
   const cdpBase = `http://127.0.0.1:${config.vidsCdpPort}`;
   const chromePath = findChromeExecutable();
@@ -51,12 +67,7 @@ export async function getChromeStatus(): Promise<ChromeStatus> {
       return { cdpAlive: false, cdpPort: config.vidsCdpPort, chromePath, novncAvailable, tabs: [], vidsTabUrl: null, signedInLikely: false };
     }
     const listRes = await fetch(`${cdpBase}/json/list`, { signal: AbortSignal.timeout(1500) });
-    const rawTabs = (listRes.ok ? await listRes.json() : []) as Array<{
-      id: string;
-      title?: string;
-      url?: string;
-      type?: string;
-    }>;
+    const rawTabs = (listRes.ok ? await listRes.json() : []) as CdpPageTarget[];
 
     const tabs = rawTabs
       .filter((t) => t.type === "page")
@@ -110,15 +121,10 @@ export async function launchChromeForVids(): Promise<ChromeStatus> {
 
   args.push(VIDS_HOME_URL);
 
-  const env = { ...process.env };
-  if (!env.DISPLAY && process.platform === "linux") {
-    env.DISPLAY = ":99";
-  }
-
   const child = spawn(chromePath, args, {
     detached: true,
     stdio: "ignore",
-    env,
+    env: getDisplayEnv(),
   });
   child.unref();
 
@@ -134,37 +140,78 @@ export async function launchChromeForVids(): Promise<ChromeStatus> {
   throw new Error(`Chrome を起動しましたが CDP ポート ${config.vidsCdpPort} に接続できませんでした。`);
 }
 
-/**
- * Captures a PNG screenshot of the currently active Google Vids tab via Chrome DevTools Protocol
- * and saves it into VIDS_MCP_HOME so the Web Dashboard can render it live.
- */
-export async function captureVidsTabScreenshot(): Promise<{ path: string; url: string; tabUrl: string }> {
+async function listPageTargets(): Promise<CdpPageTarget[]> {
   const cdpBase = `http://127.0.0.1:${config.vidsCdpPort}`;
   const listRes = await fetch(`${cdpBase}/json/list`, { signal: AbortSignal.timeout(2000) });
   if (!listRes.ok) {
     throw new Error("Chrome が起動していません。先に「Chromeを起動」を実行してください。");
   }
-  const targets = (await listRes.json()) as Array<{
-    type?: string;
-    url?: string;
-    webSocketDebuggerUrl?: string;
-  }>;
+  const targets = (await listRes.json()) as CdpPageTarget[];
+  return targets.filter((t) => t.type === "page" && Boolean(t.webSocketDebuggerUrl));
+}
 
+/**
+ * Picks the tab currently focused by the user (preferring a tab with an active input element),
+ * falling back to Google Sign-In, Google Vids, or the first open page tab.
+ */
+async function findActivePageTarget(): Promise<CdpPageTarget> {
+  const pages = await listPageTargets();
+  if (pages.length === 0) {
+    throw new Error("操作可能なChromeタブが見つかりませんでした。");
+  }
+  if (pages.length === 1) return pages[0];
+
+  const scored = await Promise.all(
+    pages.map(async (p, idx) => {
+      let score = 0;
+      try {
+        const evalRes = await cdpCall<{ result?: { value?: number } }>(p.webSocketDebuggerUrl!, "Runtime.evaluate", {
+          expression: `(() => {
+            const focused = document.hasFocus();
+            const el = document.activeElement;
+            const isInput = el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable || el.tagName === "IFRAME");
+            return (focused ? 10 : 0) + (isInput ? 5 : 0);
+          })()`,
+          returnByValue: true,
+        });
+        score = Number(evalRes?.result?.value ?? 0);
+      } catch {
+        score = 0;
+      }
+      if (/accounts\.google\.com/i.test(p.url ?? "")) score += 3;
+      else if (/docs\.google\.com\/videos/i.test(p.url ?? "")) score += 2;
+      return { page: p, score, idx };
+    }),
+  );
+
+  scored.sort((a, b) => b.score - a.score || a.idx - b.idx);
+  return scored[0].page;
+}
+
+/**
+ * Captures a PNG screenshot of the currently active Google Vids tab via Chrome DevTools Protocol
+ * and saves it into VIDS_MCP_HOME so the Web Dashboard can render it live.
+ */
+export async function captureVidsTabScreenshot(): Promise<{ path: string; url: string; tabUrl: string }> {
+  const pages = await listPageTargets();
   const target =
-    targets.find((t) => t.type === "page" && /^https:\/\/docs\.google\.com\/videos\//.test(t.url ?? "")) ??
-    targets.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
+    pages.find((t) => /^https:\/\/docs\.google\.com\/videos\//.test(t.url ?? "")) ??
+    pages[0];
 
   if (!target?.webSocketDebuggerUrl) {
     throw new Error("キャプチャ可能なChromeタブが見つかりませんでした。");
   }
 
-  const pngBase64 = await cdpSendSingleCommand<string>(target.webSocketDebuggerUrl, "Page.captureScreenshot", {
+  const res = await cdpCall<{ data?: string }>(target.webSocketDebuggerUrl, "Page.captureScreenshot", {
     format: "png",
   });
+  if (!res?.data) {
+    throw new Error("スクリーンショットの取得に失敗しました。");
+  }
 
   const filename = `live-vids-${Date.now()}.png`;
   const filePath = join(config.vidsHomeDir, filename);
-  writeFileSync(filePath, Buffer.from(pngBase64, "base64"));
+  writeFileSync(filePath, Buffer.from(res.data, "base64"));
 
   const assetId = activityStore.registerAssetPath(filePath);
   const url = `/api/media/${assetId}`;
@@ -172,7 +219,222 @@ export async function captureVidsTabScreenshot(): Promise<{ path: string; url: s
   return { path: filePath, url, tabUrl: target.url ?? "" };
 }
 
-async function cdpSendSingleCommand<T>(wsUrl: string, method: string, params: Record<string, unknown>): Promise<T> {
+/**
+ * Sets the X11 CLIPBOARD and PRIMARY selections via xclip (when running inside Linux/Docker).
+ * Never logs the clipboard text so passwords and 2FA codes stay private.
+ */
+export function setX11Clipboard(text: string): boolean {
+  if (process.platform !== "linux") return false;
+  let ok = false;
+  for (const selection of ["clipboard", "primary"] as const) {
+    try {
+      const res = spawnSync("xclip", ["-selection", selection, "-in"], {
+        input: text,
+        encoding: "utf8",
+        env: getDisplayEnv(),
+        timeout: 2000,
+      });
+      if (res.status === 0) ok = true;
+    } catch {
+      // xclip not installed or display unavailable
+    }
+  }
+  return ok;
+}
+
+export function getX11Clipboard(): string | null {
+  if (process.platform !== "linux") return null;
+  for (const selection of ["clipboard", "primary"] as const) {
+    try {
+      const res = spawnSync("xclip", ["-selection", selection, "-out"], {
+        encoding: "utf8",
+        env: getDisplayEnv(),
+        timeout: 2000,
+      });
+      if (res.status === 0 && typeof res.stdout === "string" && res.stdout.length > 0) {
+        return res.stdout;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return null;
+}
+
+function sendXdotoolKey(keySpec: string): boolean {
+  if (process.platform !== "linux") return false;
+  try {
+    const res = spawnSync("xdotool", ["key", "--clearmodifiers", keySpec], {
+      env: getDisplayEnv(),
+      timeout: 2000,
+    });
+    return res.status === 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Inserts text directly into the currently focused field in remote Chrome via CDP `Input.insertText`
+ * (works on PC and mobile without X11 clipboard issues, supports UTF-8 / passwords / 2FA codes),
+ * and also syncs X11 clipboard when xclip is available.
+ */
+export async function pasteTextToChrome(
+  text: string,
+  options: { pressEnter?: boolean; clipboardOnly?: boolean } = {},
+): Promise<{ method: "cdp" | "x11_clipboard" | "xdotool"; clipboardSynced: boolean; tabUrl?: string }> {
+  const clipboardSynced = setX11Clipboard(text);
+
+  if (options.clipboardOnly) {
+    if (!clipboardSynced) {
+      throw new Error(
+        "X11 クリップボードツール (xclip) が未導入です。「そのまま入力 (貼り付け)」ボタンを使うとコンテナ再ビルド不要で入力できます。",
+      );
+    }
+    return { method: "x11_clipboard", clipboardSynced: true };
+  }
+
+  try {
+    const target = await findActivePageTarget();
+    await cdpCall(target.webSocketDebuggerUrl!, "Input.insertText", { text });
+    if (options.pressEnter) {
+      await dispatchEnterKey(target.webSocketDebuggerUrl!);
+    }
+    return { method: "cdp", clipboardSynced, tabUrl: target.url };
+  } catch (cdpErr) {
+    // Fallback to X11 clipboard + Ctrl+V via xdotool (e.g. if Chrome address bar has focus)
+    if (clipboardSynced && sendXdotoolKey("ctrl+v")) {
+      if (options.pressEnter) sendXdotoolKey("Return");
+      return { method: "xdotool", clipboardSynced: true };
+    }
+    throw cdpErr;
+  }
+}
+
+export type ChromeShortcutAction = "enter" | "select_all_clear" | "ctrl_v" | "ctrl_c";
+
+export async function sendChromeShortcut(action: ChromeShortcutAction): Promise<{ ok: boolean; action: ChromeShortcutAction }> {
+  if (action === "ctrl_v") {
+    const x11Text = getX11Clipboard();
+    if (x11Text) {
+      await pasteTextToChrome(x11Text, { pressEnter: false });
+      return { ok: true, action };
+    }
+    if (sendXdotoolKey("ctrl+v")) {
+      return { ok: true, action };
+    }
+    throw new Error("リモート側のクリップボードが空です。上の入力欄に貼ってから「リモートChromeへ入力」を押してください。");
+  }
+
+  const target = await findActivePageTarget();
+  const wsUrl = target.webSocketDebuggerUrl!;
+
+  if (action === "enter") {
+    await dispatchEnterKey(wsUrl);
+    return { ok: true, action };
+  }
+
+  if (action === "select_all_clear") {
+    // Ctrl+A then Backspace via CDP
+    await cdpCall(wsUrl, "Input.dispatchKeyEvent", {
+      type: "keyDown",
+      modifiers: 2, // Ctrl
+      windowsVirtualKeyCode: 65,
+      key: "a",
+      code: "KeyA",
+    });
+    await cdpCall(wsUrl, "Input.dispatchKeyEvent", {
+      type: "keyUp",
+      modifiers: 2,
+      windowsVirtualKeyCode: 65,
+      key: "a",
+      code: "KeyA",
+    });
+    await cdpCall(wsUrl, "Input.dispatchKeyEvent", {
+      type: "keyDown",
+      windowsVirtualKeyCode: 8,
+      key: "Backspace",
+      code: "Backspace",
+    });
+    await cdpCall(wsUrl, "Input.dispatchKeyEvent", {
+      type: "keyUp",
+      windowsVirtualKeyCode: 8,
+      key: "Backspace",
+      code: "Backspace",
+    });
+    return { ok: true, action };
+  }
+
+  if (action === "ctrl_c") {
+    sendXdotoolKey("ctrl+c");
+    return { ok: true, action };
+  }
+
+  return { ok: false, action };
+}
+
+/**
+ * Reads text from the remote Chrome environment (X11 clipboard first, falling back to
+ * the currently selected text in the active Chrome tab) so users can copy out of remote Chrome.
+ */
+export async function readFromRemoteChrome(): Promise<{ text: string; source: "x11_clipboard" | "chrome_selection" | "empty" }> {
+  const x11 = getX11Clipboard();
+  if (x11) {
+    return { text: x11, source: "x11_clipboard" };
+  }
+
+  try {
+    const target = await findActivePageTarget();
+    const evalRes = await cdpCall<{ result?: { value?: string } }>(target.webSocketDebuggerUrl!, "Runtime.evaluate", {
+      expression: `(() => {
+        const sel = window.getSelection ? String(window.getSelection()) : "";
+        if (sel) return sel;
+        const el = document.activeElement;
+        if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA") && el.type !== "password") {
+          const start = el.selectionStart ?? 0;
+          const end = el.selectionEnd ?? 0;
+          if (end > start) return String(el.value || "").slice(start, end);
+        }
+        return "";
+      })()`,
+      returnByValue: true,
+    });
+    const text = String(evalRes?.result?.value ?? "");
+    if (text) return { text, source: "chrome_selection" };
+  } catch {
+    // ignore
+  }
+
+  return { text: "", source: "empty" };
+}
+
+async function dispatchEnterKey(wsUrl: string): Promise<void> {
+  await cdpCall(wsUrl, "Input.dispatchKeyEvent", {
+    type: "rawKeyDown",
+    windowsVirtualKeyCode: 13,
+    nativeVirtualKeyCode: 13,
+    key: "Enter",
+    code: "Enter",
+  });
+  await cdpCall(wsUrl, "Input.dispatchKeyEvent", {
+    type: "char",
+    text: "\r",
+    unmodifiedText: "\r",
+  });
+  await cdpCall(wsUrl, "Input.dispatchKeyEvent", {
+    type: "keyUp",
+    windowsVirtualKeyCode: 13,
+    nativeVirtualKeyCode: 13,
+    key: "Enter",
+    code: "Enter",
+  });
+}
+
+async function cdpCall<T = Record<string, unknown>>(
+  wsUrl: string,
+  method: string,
+  params: Record<string, unknown> = {},
+): Promise<T> {
   return new Promise((resolvePromise, rejectPromise) => {
     const ws = new WebSocket(wsUrl);
     const timer = setTimeout(() => {
@@ -192,7 +454,7 @@ async function cdpSendSingleCommand<T>(wsUrl: string, method: string, params: Re
       try {
         const msg = JSON.parse(String(event.data)) as {
           id?: number;
-          result?: { data?: T };
+          result?: T;
           error?: { message?: string };
         };
         if (msg.id !== 1) return;
@@ -200,10 +462,8 @@ async function cdpSendSingleCommand<T>(wsUrl: string, method: string, params: Re
         ws.close();
         if (msg.error) {
           rejectPromise(new Error(msg.error.message ?? "CDP error"));
-        } else if (msg.result && "data" in msg.result) {
-          resolvePromise(msg.result.data as T);
         } else {
-          rejectPromise(new Error("Unexpected CDP response"));
+          resolvePromise((msg.result ?? {}) as T);
         }
       } catch (err) {
         clearTimeout(timer);

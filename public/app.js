@@ -855,6 +855,93 @@ $("#btn-toggle-vnc").addEventListener("click", () => {
   }
 });
 
+// Remote Chrome Direct Paste & Clipboard Controls
+$("#btn-toggle-paste-mask").addEventListener("click", () => {
+  const input = $("#chrome-paste-input");
+  const showing = input.type === "text";
+  input.type = showing ? "password" : "text";
+  $("#btn-toggle-paste-mask").textContent = showing ? "表示切替" : "伏せ字にする";
+});
+
+async function sendTextToRemoteChrome(text, pressEnter = false) {
+  if (!text) {
+    showToast("入力するテキストを貼り付けてください");
+    $("#chrome-paste-input").focus();
+    return;
+  }
+  const btn = $("#btn-chrome-paste");
+  const btnEnter = $("#btn-chrome-paste-enter");
+  btn.disabled = true;
+  btnEnter.disabled = true;
+  try {
+    await api("/api/chrome/paste", {
+      method: "POST",
+      body: JSON.stringify({ text, pressEnter }),
+    });
+    $("#chrome-paste-input").value = "";
+    showToast(pressEnter ? "リモートChromeへ入力＋Enterしました！" : "リモートChromeへ入力しました！");
+  } catch (err) {
+    showToast(`入力エラー: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+    btnEnter.disabled = false;
+  }
+}
+
+$("#chrome-paste-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  await sendTextToRemoteChrome($("#chrome-paste-input").value, false);
+});
+
+$("#btn-chrome-paste-enter").addEventListener("click", async () => {
+  await sendTextToRemoteChrome($("#chrome-paste-input").value, true);
+});
+
+$("#btn-chrome-clipboard-paste").addEventListener("click", async () => {
+  try {
+    if (!navigator.clipboard?.readText) {
+      throw new Error("このブラウザでは自動読み取り非対応です");
+    }
+    const text = await navigator.clipboard.readText();
+    if (!text) {
+      showToast("クリップボードが空です");
+      return;
+    }
+    await sendTextToRemoteChrome(text, false);
+  } catch {
+    $("#chrome-paste-input").focus();
+    showToast("入力欄にペーストしてから「リモートChromeへ入力」を押してください");
+  }
+});
+
+async function sendRemoteChromeKey(action, label) {
+  try {
+    await api("/api/chrome/key", {
+      method: "POST",
+      body: JSON.stringify({ action }),
+    });
+    showToast(`${label} を送信しました`);
+  } catch (err) {
+    showToast(`キー送信エラー: ${err.message}`);
+  }
+}
+
+$("#btn-chrome-key-enter").addEventListener("click", () => sendRemoteChromeKey("enter", "Enter"));
+$("#btn-chrome-key-clear").addEventListener("click", () => sendRemoteChromeKey("select_all_clear", "全選択削除"));
+
+$("#btn-chrome-copy-out").addEventListener("click", async () => {
+  try {
+    const res = await api("/api/chrome/clipboard");
+    if (!res.text) {
+      showToast("リモートChrome側でコピー済み/選択中のテキストが見つかりませんでした");
+      return;
+    }
+    await copyText(res.text, "リモートChromeのテキストをコピーしました！");
+  } catch (err) {
+    showToast(`取得エラー: ${err.message}`);
+  }
+});
+
 $("#btn-refresh-plans").addEventListener("click", loadPlans);
 $("#btn-refresh-logs").addEventListener("click", loadLogs);
 $("#btn-refresh-outputs").addEventListener("click", loadOutputs);

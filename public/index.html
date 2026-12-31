@@ -160,6 +160,36 @@
                 <div id="vnc-unavailable" class="alert warn hidden">
                   現在 noVNC は未起動です（Dockerクラウド環境で起動するとここから直接Googleログインできます）。
                 </div>
+
+                <!-- Remote Chrome Direct Copy/Paste Bar (works on PC, Mac, Smartphone without X11 quirks) -->
+                <div class="paste-bar">
+                  <div class="paste-bar-head">
+                    <strong>簡単コピペ・直接入力（メール / パスワード / 2段階認証コード対応）</strong>
+                    <button id="btn-toggle-paste-mask" type="button" class="btn small ghost">表示切替</button>
+                  </div>
+                  <p class="muted-text small-margin">
+                    リモートChrome上で入力欄をクリックしてから、下に貼り付けて送信するとそのまま入力されます（入力内容はログに保存されません）。
+                  </p>
+                  <form id="chrome-paste-form" class="inline-form">
+                    <input
+                      id="chrome-paste-input"
+                      type="password"
+                      placeholder="ここにコピペ（メール・パスワード・確認コード・URLなど）"
+                      autocomplete="off"
+                      autocapitalize="off"
+                      spellcheck="false"
+                    />
+                    <button type="submit" id="btn-chrome-paste" class="btn small primary">リモートChromeへ入力</button>
+                  </form>
+                  <div class="btn-row compact">
+                    <button type="button" id="btn-chrome-paste-enter" class="btn small secondary">入力＋Enter</button>
+                    <button type="button" id="btn-chrome-clipboard-paste" class="btn small secondary">クリップボードから1タップ貼付</button>
+                    <button type="button" id="btn-chrome-key-enter" class="btn small ghost">Enter</button>
+                    <button type="button" id="btn-chrome-key-clear" class="btn small ghost">全選択削除</button>
+                    <button type="button" id="btn-chrome-copy-out" class="btn small ghost">Chromeからコピー</button>
+                  </div>
+                </div>
+
                 <div id="vnc-container" class="vnc-frame-wrap hidden">
                   <iframe id="vnc-iframe" title="Remote Chrome for Google Vids" allow="clipboard-read; clipboard-write"></iframe>
                 </div>

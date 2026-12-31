@@ -20,7 +20,15 @@ import { vidsBridge } from "./mcp/vidsBridge.js";
 import { activityStore } from "./events/activityStore.js";
 import { planManager, type ProposePlanInput } from "./orchestrator/planManager.js";
 import { VIDEO_TEMPLATES } from "./templates/presets.js";
-import { captureVidsTabScreenshot, getChromeStatus, launchChromeForVids } from "./browser/chromeControl.js";
+import {
+  captureVidsTabScreenshot,
+  getChromeStatus,
+  launchChromeForVids,
+  pasteTextToChrome,
+  readFromRemoteChrome,
+  sendChromeShortcut,
+  type ChromeShortcutAction,
+} from "./browser/chromeControl.js";
 import { cloudflareTunnel } from "./tunnel/cloudflareTunnel.js";
 import { runOAuthDiagnostics, tryMakeCodespacePortPublic } from "./diagnostics/oauthDiagnostics.js";
 
@@ -382,6 +390,52 @@ export function createApp() {
       res.json({ ok: true, chrome });
     } catch (err) {
       res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // Direct text paste into focused input inside remote Chrome (CDP Input.insertText + X11 clipboard sync)
+  // NOTE: Intentionally never logs `text` because users may paste passwords or 2FA codes.
+  app.post("/api/chrome/paste", verifyDashboardAuth, express.json(), async (req, res) => {
+    const text = typeof req.body?.text === "string" ? req.body.text : "";
+    const pressEnter = Boolean(req.body?.pressEnter);
+    const clipboardOnly = Boolean(req.body?.clipboardOnly);
+    if (!text) {
+      res.status(400).json({ ok: false, error: "入力するテキストが空です。" });
+      return;
+    }
+    if (text.length > 20_000) {
+      res.status(400).json({ ok: false, error: "テキストが長すぎます（上限 20,000 文字）。" });
+      return;
+    }
+    try {
+      const result = await pasteTextToChrome(text, { pressEnter, clipboardOnly });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post("/api/chrome/key", verifyDashboardAuth, express.json(), async (req, res) => {
+    const raw = String(req.body?.action || "");
+    const allowed: ChromeShortcutAction[] = ["enter", "select_all_clear", "ctrl_v", "ctrl_c"];
+    if (!allowed.includes(raw as ChromeShortcutAction)) {
+      res.status(400).json({ ok: false, error: `未対応のキー操作です: ${raw}` });
+      return;
+    }
+    try {
+      const result = await sendChromeShortcut(raw as ChromeShortcutAction);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.get("/api/chrome/clipboard", verifyDashboardAuth, async (_req, res) => {
+    try {
+      const result = await readFromRemoteChrome();
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
     }
   });
 

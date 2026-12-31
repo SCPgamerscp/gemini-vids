@@ -24,6 +24,7 @@ import {
   captureVidsTabScreenshot,
   getChromeStatus,
   launchChromeForVids,
+  navigateChromeUrl,
   pasteTextToChrome,
   readFromRemoteChrome,
   sendChromeShortcut,
@@ -439,6 +440,16 @@ export function createApp() {
     }
   });
 
+  app.post("/api/chrome/navigate", verifyDashboardAuth, express.json(), async (req, res) => {
+    const url = typeof req.body?.url === "string" ? req.body.url : "";
+    try {
+      const result = await navigateChromeUrl(url);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
   app.post("/api/vids/status", verifyDashboardAuth, async (_req, res) => {
     try {
       const result = await vidsBridge.callTool("vids_status", {}, { source: "dashboard" });
@@ -493,12 +504,19 @@ export function createApp() {
     vncProxy.web(req, res);
   });
 
-  // Serve Web Dashboard static files
+  // Serve Web Dashboard static files (no-cache so updates reflect immediately after pull/restart)
   const publicDir = resolve(PROJECT_ROOT, "public");
-  app.use(express.static(publicDir));
+  app.use(
+    express.static(publicDir, {
+      setHeaders: (res) => {
+        res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+      },
+    }),
+  );
 
   // SPA fallback
   app.get("/", (_req, res) => {
+    res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
     res.sendFile(resolve(publicDir, "index.html"));
   });
 

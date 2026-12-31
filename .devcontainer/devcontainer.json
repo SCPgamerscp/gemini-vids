@@ -4,13 +4,15 @@
     "dockerfile": "../Dockerfile",
     "context": ".."
   },
+  "features": {
+    "ghcr.io/devcontainers/features/github-cli:1": {}
+  },
   "forwardPorts": [8080],
   "portsAttributes": {
     "8080": {
       "label": "Gemini Vids HTTPS MCP & Dashboard",
-      "onAutoForward": "openBrowser",
-      "visibility": "public"
+      "onAutoForward": "openBrowser"
     }
   },
-  "postAttachCommand": "bash /usr/local/bin/entrypoint.sh"
+  "postAttachCommand": "bash -lc 'if [ -f /workspaces/gemini-vids/docker/entrypoint.sh ]; then bash /workspaces/gemini-vids/docker/entrypoint.sh; else bash /usr/local/bin/entrypoint.sh; fi'"
 }

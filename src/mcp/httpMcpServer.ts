@@ -8,6 +8,7 @@ import {
   ListPromptsRequestSchema,
   ListToolsRequestSchema,
   type Tool,
+  type ToolAnnotations,
 } from "@modelcontextprotocol/sdk/types.js";
 import { resolveBaseUrl } from "../config.js";
 import { verifyMcpAuth } from "../auth/oauth.js";
@@ -16,6 +17,7 @@ import { planManager, type ProposePlanInput } from "../orchestrator/planManager.
 import { VIDEO_TEMPLATES, getTemplateById } from "../templates/presets.js";
 import { activityStore } from "../events/activityStore.js";
 import { getChromeStatus } from "../browser/chromeControl.js";
+import { cloudflareTunnel } from "../tunnel/cloudflareTunnel.js";
 
 const SERVER_INSTRUCTIONS = `You are connected to Google Vids via gemini-vids (powered by GTAI-1/vids-mcp).
 Follow this mandatory approval-first auto-editing workflow:
@@ -25,11 +27,64 @@ Follow this mandatory approval-first auto-editing workflow:
 4. Instead, call vids_propose_edit_plan with a clear title, summary, scene storyboard, quota estimate, and ordered vids_* tool steps. Present the plan clearly to the user (in the user's language) and wait for their explicit approval (or let them click Approve in the Web Dashboard).
 5. Once the user approves, call vids_approve_and_execute_plan with the plan_id, then monitor progress with vids_get_edit_plan_status until completed. Always share the Web Dashboard URL so the user can watch live logs, screenshots, and download the finished MP4.`;
 
+const READ_ONLY_ANNOTATION: ToolAnnotations = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+};
+
+const SAFE_PLAN_ANNOTATION: ToolAnnotations = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: false,
+  openWorldHint: false,
+};
+
+const QUOTA_OR_WRITE_ANNOTATION: ToolAnnotations = {
+  readOnlyHint: false,
+  destructiveHint: true,
+  idempotentHint: false,
+  openWorldHint: true,
+};
+
+const NAVIGATE_ANNOTATION: ToolAnnotations = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: true,
+};
+
+const BRIDGED_READ_ONLY_TOOLS = new Set([
+  "vids_status",
+  "vids_plan",
+  "vids_avatars",
+  "vids_voices",
+  "vids_clips",
+  "vids_wait",
+  "vids_prepare_clip",
+  "vids_prepare_script",
+]);
+
+const BRIDGED_NAVIGATE_TOOLS = new Set(["vids_open", "vids_seek", "vids_account"]);
+
+function annotateBridgedTool(tool: Tool): Tool {
+  if (tool.annotations) return tool;
+  if (BRIDGED_READ_ONLY_TOOLS.has(tool.name)) {
+    return { ...tool, annotations: READ_ONLY_ANNOTATION };
+  }
+  if (BRIDGED_NAVIGATE_TOOLS.has(tool.name)) {
+    return { ...tool, annotations: NAVIGATE_ANNOTATION };
+  }
+  return { ...tool, annotations: QUOTA_OR_WRITE_ANNOTATION };
+}
+
 const CUSTOM_TOOLS: Tool[] = [
   {
     name: "vids_dashboard_info",
     description:
       "Get the Web Dashboard URL, remote Chrome login URL (for signing into Google Vids from a browser or smartphone without a local PC), bridge status, and recent exported videos/screenshots. Free.",
+    annotations: READ_ONLY_ANNOTATION,
     inputSchema: {
       type: "object",
       properties: {},
@@ -40,6 +95,7 @@ const CUSTOM_TOOLS: Tool[] = [
     name: "vids_list_templates",
     description:
       "List built-in video editing templates/presets (Corner Presenter Explainer 16:9, Vertical Short 9:16, Product Demo, Continuous Cinematic Story, Quota-Saver Voiceover) with scene blueprints and quota notes. Free.",
+    annotations: READ_ONLY_ANNOTATION,
     inputSchema: {
       type: "object",
       properties: {
@@ -55,6 +111,7 @@ const CUSTOM_TOOLS: Tool[] = [
     name: "vids_propose_edit_plan",
     description:
       "Register a structured Google Vids auto-editing plan in pending_approval state WITHOUT spending any AI quota. Use this to propose the storyboard, quota estimate, and exact sequence of vids_* steps to the user first. The plan also appears in the Web Dashboard for 1-tap approval. Supports placeholders like {{step_1.video}}, {{step_2.file}}, {{prev.file}} in step args.",
+    annotations: SAFE_PLAN_ANNOTATION,
     inputSchema: {
       type: "object",
       required: ["title", "summary", "steps"],
@@ -111,6 +168,7 @@ const CUSTOM_TOOLS: Tool[] = [
     name: "vids_approve_and_execute_plan",
     description:
       "Approve a pending edit plan ONLY AFTER the user explicitly confirms it, and begin executing all editing steps automatically in the background (with automatic vids_wait polling and live dashboard screenshots).",
+    annotations: QUOTA_OR_WRITE_ANNOTATION,
     inputSchema: {
       type: "object",
       required: ["plan_id"],
@@ -124,6 +182,7 @@ const CUSTOM_TOOLS: Tool[] = [
     name: "vids_get_edit_plan_status",
     description:
       "Get the real-time status, step-by-step progress, logs, screenshots, and exported MP4/GIF download links of an auto-editing plan (or list recent plans if plan_id is omitted). Free.",
+    annotations: READ_ONLY_ANNOTATION,
     inputSchema: {
       type: "object",
       properties: {
@@ -135,6 +194,12 @@ const CUSTOM_TOOLS: Tool[] = [
   {
     name: "vids_cancel_edit_plan",
     description: "Cancel a pending or running auto-editing plan safely. Free.",
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     inputSchema: {
       type: "object",
       required: ["plan_id"],
@@ -157,7 +222,7 @@ function jsonText(data: unknown, isError = false) {
 
 function createMcpServerInstance(baseUrl: string): Server {
   const server = new Server(
-    { name: "gemini-vids-mcp", version: "1.0.0" },
+    { name: "gemini-vids-mcp", version: "1.1.0" },
     {
       capabilities: {
         tools: {},
@@ -175,7 +240,9 @@ function createMcpServerInstance(baseUrl: string): Server {
       console.warn("[mcp] vids-mcp tools temporarily unavailable during tools/list:", err instanceof Error ? err.message : err);
     }
 
-    const dedupedBridged = bridgedTools.filter((t) => !CUSTOM_TOOL_NAMES.has(t.name));
+    const dedupedBridged = bridgedTools
+      .filter((t) => !CUSTOM_TOOL_NAMES.has(t.name))
+      .map(annotateBridgedTool);
     return {
       tools: [...CUSTOM_TOOLS, ...dedupedBridged],
     };
@@ -270,6 +337,7 @@ async function handleCustomTool(toolName: string, args: Record<string, unknown>,
       case "vids_dashboard_info": {
         const chrome = await getChromeStatus();
         const bridge = vidsBridge.getStatus();
+        const tunnel = cloudflareTunnel.getStatus();
         const screenshots = activityStore.listScreenshots(5).map((s) => ({
           name: s.name,
           url: `${baseUrl}${s.url}`,
@@ -284,6 +352,7 @@ async function handleCustomTool(toolName: string, args: Record<string, unknown>,
         result = {
           dashboard_url: baseUrl,
           mcp_url: `${baseUrl}/mcp`,
+          tunnel_mcp_url: tunnel.mcpUrl,
           remote_chrome_login_url: `${baseUrl}/#setup`,
           bridge,
           chrome,
@@ -423,6 +492,13 @@ function enrichPlanUrls<T extends { steps: Array<{ screenshots: string[] }>; exp
 export function createMcpRouter(): Router {
   const router = express.Router();
 
+  // Explicit HEAD /mcp probe handler:
+  // - Unauthenticated -> verifyMcpAuth returns 401 + WWW-Authenticate: Bearer resource_metadata="..."
+  // - Authenticated   -> 200 OK
+  router.head("/mcp", verifyMcpAuth, (_req: Request, res: Response) => {
+    res.status(200).end();
+  });
+
   // Handle POST /mcp (Stateless Streamable HTTP transport — compatible with Gemini Web/Mobile & Cloud hosting)
   router.post("/mcp", verifyMcpAuth, express.json({ limit: "10mb" }), async (req: Request, res: Response) => {
     const baseUrl = resolveBaseUrl(req);
@@ -452,9 +528,9 @@ export function createMcpRouter(): Router {
     }
   });
 
-  // Per Streamable HTTP spec, stateless servers return 405 on GET /mcp SSE open requests
+  // Per Streamable HTTP spec & Google Connected Apps guide, stateless servers return 405 on GET /mcp SSE requests
   router.get("/mcp", verifyMcpAuth, (_req: Request, res: Response) => {
-    res.status(405).set("Allow", "POST, DELETE, OPTIONS").json({
+    res.status(405).set("Allow", "HEAD, POST, DELETE, OPTIONS").json({
       jsonrpc: "2.0",
       error: { code: -32000, message: "Stateless Streamable HTTP server: use POST /mcp." },
       id: null,

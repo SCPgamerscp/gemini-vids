@@ -24,6 +24,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     fonts-liberation \
     && rm -rf /var/lib/apt/lists/*
 
+# Install cloudflared (multi-arch) for optional 1-click Cloudflare HTTPS Tunnel (standard HTTPS Streamable HTTP MCP)
+RUN ARCH="$(dpkg --print-architecture)" \
+    && case "${ARCH}" in \
+      amd64|arm64) CF_ARCH="${ARCH}" ;; \
+      *) CF_ARCH="amd64" ;; \
+    esac \
+    && curl -fsSL "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${CF_ARCH}" -o /usr/local/bin/cloudflared \
+    && chmod +x /usr/local/bin/cloudflared \
+    && cloudflared --version
+
 WORKDIR /app
 
 # Install gemini-vids dependencies

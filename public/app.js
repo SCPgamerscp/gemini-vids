@@ -2,10 +2,15 @@ const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
 let state = {
+  baseUrl: "",
   mcpUrl: "",
+  tunnelBaseUrl: "",
+  tunnelMcpUrl: "",
   status: null,
   plans: [],
   logs: [],
+  httpLogs: [],
+  clients: [],
   screenshots: [],
   outputs: [],
   templates: [],
@@ -18,10 +23,11 @@ function showToast(msg) {
   el.textContent = msg;
   el.classList.remove("hidden");
   clearTimeout(showToast._t);
-  showToast._t = setTimeout(() => el.classList.add("hidden"), 2600);
+  showToast._t = setTimeout(() => el.classList.add("hidden"), 3000);
 }
 
 async function copyText(text, label = "コピーしました") {
+  if (!text) return;
   try {
     await navigator.clipboard.writeText(text);
     showToast(label);
@@ -63,6 +69,20 @@ function formatTime(iso) {
     return new Date(iso).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
   } catch {
     return iso;
+  }
+}
+
+function formatUnix(sec) {
+  if (!sec) return "";
+  try {
+    return new Date(sec * 1000).toLocaleString("ja-JP", {
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return String(sec);
   }
 }
 
@@ -135,8 +155,10 @@ $("#logout-btn").addEventListener("click", async () => {
 async function refreshAll() {
   await Promise.all([
     loadStatus(),
+    loadOAuthClients(),
     loadPlans(),
     loadLogs(),
+    loadHttpLogs(),
     loadScreenshots(),
     loadOutputs(),
     loadTemplates(),
@@ -147,11 +169,13 @@ async function loadStatus() {
   try {
     const s = await api("/api/status");
     state.status = s;
+    state.baseUrl = s.baseUrl;
     state.mcpUrl = s.mcpUrl;
     $("#mcp-url-display").textContent = s.mcpUrl;
 
     const authMap = { oauth: "OAuth 2.1 (推奨)", token: "Bearerトークン", none: "認証なし (テスト)" };
     $("#auth-mode-pill").textContent = authMap[s.authMode] || s.authMode;
+    $("#auth-mode-pill").className = s.authMode === "oauth" ? "pill ok" : "pill warn";
 
     const bridgePill = $("#bridge-pill");
     if (s.bridge.connected) {
@@ -179,9 +203,216 @@ async function loadStatus() {
     }
 
     $("#vnc-unavailable").classList.toggle("hidden", Boolean(s.chrome.novncAvailable));
+
+    // Codespaces notice
+    const isCsHost = Boolean(s.codespaces?.active) || /\.app\.github\.dev/i.test(s.baseUrl || "");
+    $("#codespaces-box").classList.toggle("hidden", !isCsHost);
+
+    // Cloudflare Tunnel status
+    renderTunnelStatus(s.tunnel);
   } catch (err) {
     console.error("Failed to load status:", err);
   }
+}
+
+function renderTunnelStatus(tunnel) {
+  if (!tunnel) return;
+  state.tunnelBaseUrl = tunnel.publicUrl || "";
+  state.tunnelMcpUrl = tunnel.mcpUrl || "";
+
+  const pill = $("#tunnel-pill");
+  const urlBox = $("#tunnel-url-box");
+  const errBox = $("#tunnel-error");
+  const startBtn = $("#btn-tunnel-start");
+  const stopBtn = $("#btn-tunnel-stop");
+  const diagTunnelBtn = $("#btn-run-diag-tunnel");
+
+  const labelMap = {
+    stopped: { text: tunnel.installed ? "停止中" : "cloudflared 未導入", cls: "muted" },
+    starting: { text: "起動中…", cls: "info" },
+    running: { text: tunnel.mode === "named" ? "稼働中 (固定URL)" : "稼働中 (Quick Tunnel)", cls: "ok" },
+    error: { text: "エラー", cls: "err" },
+  };
+  const info = labelMap[tunnel.state] || labelMap.stopped;
+  pill.textContent = info.text;
+  pill.className = `pill ${info.cls}`;
+
+  if (tunnel.mcpUrl) {
+    $("#tunnel-mcp-display").textContent = tunnel.mcpUrl;
+    urlBox.classList.remove("hidden");
+    diagTunnelBtn.classList.remove("hidden");
+  } else {
+    urlBox.classList.add("hidden");
+    diagTunnelBtn.classList.add("hidden");
+  }
+
+  if (tunnel.lastError) {
+    errBox.textContent = tunnel.lastError;
+    errBox.classList.remove("hidden");
+  } else {
+    errBox.classList.add("hidden");
+  }
+
+  const isRunning = tunnel.state === "running" || tunnel.state === "starting";
+  startBtn.classList.toggle("hidden", isRunning);
+  stopBtn.classList.toggle("hidden", !isRunning);
+}
+
+// OAuth Self-Diagnostics
+async function runDiagnostics(targetBaseUrl, btnId) {
+  const btn = $(btnId);
+  const pill = $("#diag-overall-pill");
+  const list = $("#diag-results");
+  btn.disabled = true;
+  pill.textContent = "診断中…";
+  pill.className = "pill info";
+  list.classList.remove("hidden");
+  list.innerHTML = `<div class="empty-state">外部公開 URL へ未認証プローブを送信中…</div>`;
+
+  try {
+    const res = await api("/api/diagnostics/oauth", {
+      method: "POST",
+      body: JSON.stringify(targetBaseUrl ? { targetBaseUrl } : {}),
+    });
+    const report = res.report;
+    const map = {
+      ok: { text: "すべて正常 (Gemini 接続可)", cls: "ok" },
+      warn: { text: "一部注意あり", cls: "warn" },
+      error: { text: "エラー検出 (要対応)", cls: "err" },
+    };
+    const st = map[report.overall] || map.warn;
+    pill.textContent = st.text;
+    pill.className = `pill ${st.cls}`;
+
+    const icons = { ok: "✅", warn: "⚠️", error: "❌" };
+    list.innerHTML = report.checks
+      .map(
+        (c) => `
+      <div class="diag-item ${escapeHtml(c.status)}">
+        <div class="diag-title">
+          <span>${icons[c.status] || "•"} ${escapeHtml(c.title)}</span>
+          <span class="pill ${c.status === "ok" ? "ok" : c.status === "error" ? "err" : "warn"}">${escapeHtml(c.status.toUpperCase())}</span>
+        </div>
+        <div class="diag-detail">${escapeHtml(c.detail)}</div>
+        ${c.hint ? `<div class="diag-hint">💡 ${escapeHtml(c.hint)}</div>` : ""}
+      </div>`,
+      )
+      .join("");
+  } catch (err) {
+    pill.textContent = "診断失敗";
+    pill.className = "pill err";
+    list.innerHTML = `<div class="alert error">${escapeHtml(err.message)}</div>`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// Manual OAuth Client Management
+async function loadOAuthClients() {
+  try {
+    const data = await api("/api/oauth/clients");
+    state.clients = data.clients || [];
+    renderOAuthClients();
+  } catch (err) {
+    console.error("Failed to load OAuth clients:", err);
+  }
+}
+
+function renderOAuthClients() {
+  const root = $("#oauth-clients-list");
+  if (state.clients.length === 0) {
+    root.innerHTML = `<div class="empty-state">登録済みの OAuth クライアントはまだありません。Gemini で URL を追加すると自動登録（DCR）されるか、上のボタンから手動発行できます。</div>`;
+    return;
+  }
+  root.innerHTML = state.clients
+    .map(
+      (c) => `
+      <div class="client-item">
+        <div class="client-top">
+          <div>
+            <strong>${escapeHtml(c.client_name)}</strong>
+            <span class="pill ${c.source === "manual" ? "info" : "muted"}">${c.source === "manual" ? "手動発行" : "DCR自動"}</span>
+          </div>
+          <span class="pill ${c.active_access_tokens > 0 ? "ok" : "muted"}">トークン: ${c.active_access_tokens} / 更新: ${c.active_refresh_tokens}</span>
+        </div>
+        <div class="client-meta">
+          ID: <code>${escapeHtml(c.client_id)}</code> · 方式: ${escapeHtml(c.token_endpoint_auth_method)} · 作成: ${formatUnix(c.created_at)}
+        </div>
+        <div class="btn-row compact">
+          <button class="btn small secondary" data-revoke-client="${escapeHtml(c.client_id)}">トークン失効</button>
+          <button class="btn small danger" data-delete-client="${escapeHtml(c.client_id)}">クライアント削除</button>
+        </div>
+      </div>`,
+    )
+    .join("");
+
+  root.querySelectorAll("[data-revoke-client]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      try {
+        await api(`/api/oauth/clients/${btn.dataset.revokeClient}/revoke`, { method: "POST" });
+        showToast("トークンを失効しました（Gemini 側の連携を解除）");
+        await Promise.all([loadOAuthClients(), loadStatus()]);
+      } catch (err) {
+        showToast(`エラー: ${err.message}`);
+        btn.disabled = false;
+      }
+    });
+  });
+
+  root.querySelectorAll("[data-delete-client]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      try {
+        await api(`/api/oauth/clients/${btn.dataset.deleteClient}`, { method: "DELETE" });
+        showToast("OAuth クライアントを削除しました");
+        await Promise.all([loadOAuthClients(), loadStatus()]);
+      } catch (err) {
+        showToast(`エラー: ${err.message}`);
+        btn.disabled = false;
+      }
+    });
+  });
+}
+
+// Incoming OAuth / MCP HTTP Logs
+async function loadHttpLogs() {
+  try {
+    const data = await api("/api/http-logs?limit=60");
+    state.httpLogs = data.logs || [];
+    renderHttpLogs();
+  } catch (err) {
+    console.error("Failed to load HTTP logs:", err);
+  }
+}
+
+function renderHttpLogs() {
+  const root = $("#http-logs-list");
+  if (state.httpLogs.length === 0) {
+    root.innerHTML = `<div class="empty-state">まだ /.well-known/*・/oauth/*・/mcp への受信リクエストはありません。Gemini で「次へ」を押すとここに即座に表示されます。</div>`;
+    return;
+  }
+  root.innerHTML = state.httpLogs
+    .map((r) => {
+      const cls = r.status >= 200 && r.status < 300 ? "ok" : r.status === 401 || r.status === 405 ? "info" : r.status >= 400 ? "err" : "warn";
+      return `
+        <div class="http-log-row">
+          <div class="http-log-head">
+            <span class="http-log-path">${escapeHtml(r.method)} ${escapeHtml(r.path)}</span>
+            <div style="display:flex;gap:6px;align-items:center">
+              <span class="pill ${cls}">${r.status}</span>
+              <span style="font-size:11px;color:var(--muted)">${r.durationMs}ms · ${formatTime(r.timestamp)}</span>
+            </div>
+          </div>
+          <div class="http-log-sub">
+            <span>${escapeHtml(r.note || "")}</span>
+            <span>Auth: ${escapeHtml(r.authKind)}</span>
+            ${r.host ? `<span>Host: ${escapeHtml(r.host)}</span>` : ""}
+            ${r.userAgent ? `<span>UA: ${escapeHtml(r.userAgent.slice(0, 60))}</span>` : ""}
+          </div>
+        </div>`;
+    })
+    .join("");
 }
 
 async function loadPlans() {
@@ -449,6 +680,17 @@ function connectSSE() {
           loadOutputs();
           loadStatus();
         }
+      } else if (msg.type === "http_request" || msg.type === "http_request_cleared") {
+        loadHttpLogs();
+        if (msg.entry?.path === "/oauth/register" || msg.entry?.path === "/oauth/token" || msg.entry?.path === "/oauth/revoke") {
+          loadOAuthClients();
+          loadStatus();
+        }
+      } else if (msg.type === "tunnel_status") {
+        renderTunnelStatus(msg.payload);
+      } else if (msg.type === "oauth_clients_updated") {
+        loadOAuthClients();
+        loadStatus();
       } else if (msg.type === "plan_update") {
         loadPlans();
         loadStatus();
@@ -465,7 +707,85 @@ function connectSSE() {
 
 // Action Buttons
 $("#copy-mcp-btn").addEventListener("click", () => copyText(state.mcpUrl, "HTTPS MCP URL をコピーしました！"));
-$("#copy-mcp-top").addEventListener("click", () => copyText(state.mcpUrl, "HTTPS MCP URL をコピーしました！"));
+$("#copy-mcp-top").addEventListener("click", () => copyText(state.tunnelMcpUrl || state.mcpUrl, "HTTPS MCP URL をコピーしました！"));
+$("#copy-tunnel-btn").addEventListener("click", () => copyText(state.tunnelMcpUrl, "Cloudflare HTTPS MCP URL をコピーしました！"));
+
+$("#btn-cs-public").addEventListener("click", async () => {
+  const btn = $("#btn-cs-public");
+  btn.disabled = true;
+  try {
+    const res = await api("/api/codespaces/make-public", { method: "POST" });
+    showToast(res.message || "ポートを Public に設定しました！");
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$("#btn-tunnel-start").addEventListener("click", async () => {
+  const btn = $("#btn-tunnel-start");
+  btn.disabled = true;
+  $("#tunnel-pill").textContent = "起動中…";
+  $("#tunnel-pill").className = "pill info";
+  try {
+    const res = await api("/api/tunnel/start", { method: "POST", body: JSON.stringify({}) });
+    renderTunnelStatus(res.tunnel);
+    showToast("Cloudflare HTTPS トンネルが起動しました！");
+  } catch (err) {
+    showToast(`トンネル起動失敗: ${err.message}`);
+    await loadStatus();
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$("#btn-tunnel-stop").addEventListener("click", async () => {
+  const btn = $("#btn-tunnel-stop");
+  btn.disabled = true;
+  try {
+    const res = await api("/api/tunnel/stop", { method: "POST" });
+    renderTunnelStatus(res.tunnel);
+    showToast("Cloudflare トンネルを停止しました");
+  } catch (err) {
+    showToast(`停止失敗: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$("#btn-run-diag").addEventListener("click", () => runDiagnostics(state.baseUrl, "#btn-run-diag"));
+$("#btn-run-diag-tunnel").addEventListener("click", () => runDiagnostics(state.tunnelBaseUrl, "#btn-run-diag-tunnel"));
+
+$("#create-client-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const input = $("#manual-client-name");
+  try {
+    const res = await api("/api/oauth/clients", {
+      method: "POST",
+      body: JSON.stringify({ name: input.value.trim() || "Google Gemini (手動登録)" }),
+    });
+    input.value = "";
+    $("#created-client-id").textContent = res.client.client_id;
+    $("#created-client-secret").textContent = res.client.client_secret || "(none)";
+    $("#new-client-secret-box").classList.remove("hidden");
+    showToast("Gemini用 OAuth クライアントを発行しました！");
+    await Promise.all([loadOAuthClients(), loadStatus()]);
+  } catch (err) {
+    showToast(`発行エラー: ${err.message}`);
+  }
+});
+
+$("#btn-close-secret").addEventListener("click", () => $("#new-client-secret-box").classList.add("hidden"));
+$("#copy-client-id").addEventListener("click", () => copyText($("#created-client-id").textContent, "Client ID をコピーしました"));
+$("#copy-client-secret").addEventListener("click", () => copyText($("#created-client-secret").textContent, "Client Secret をコピーしました"));
+$("#btn-refresh-clients").addEventListener("click", loadOAuthClients);
+
+$("#btn-refresh-http-logs").addEventListener("click", loadHttpLogs);
+$("#btn-clear-http-logs").addEventListener("click", async () => {
+  await api("/api/http-logs", { method: "DELETE" });
+  await loadHttpLogs();
+});
 
 $("#btn-launch-chrome").addEventListener("click", async () => {
   const btn = $("#btn-launch-chrome");

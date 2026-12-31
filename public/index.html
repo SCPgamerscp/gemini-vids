@@ -54,61 +54,150 @@
       <!-- TAB 1: Setup & Remote Chrome Login -->
       <section id="tab-setup" class="tab-panel active">
         <div class="grid-2">
-          <div class="card">
-            <div class="card-header">
-              <h2>Geminiアプリ接続用 HTTPS MCP URL</h2>
-              <span id="auth-mode-pill" class="pill info">OAuth 2.1</span>
-            </div>
-            <p class="muted-text">
-              PCやスマホの <strong>Gemini Webアプリ（gemini.google.com）</strong> で一度登録すると、スマホのGeminiアプリからもそのままGoogle Vidsを自動編集できます。
-            </p>
-            <div class="copy-box">
-              <code id="mcp-url-display">読み込み中...</code>
-              <button id="copy-mcp-btn" class="btn small primary">コピー</button>
-            </div>
-            <ol class="steps-list">
-              <li><strong>gemini.google.com</strong> を開き、左メニューの <strong>設定 → 連携アプリ（Connected Apps）</strong> を開く</li>
-              <li>「カスタムアプリ」の <strong>カスタムアプリを追加（Add a custom app）</strong> を押す</li>
-              <li>上の <strong>HTTPS MCP URL</strong> を貼り付けて「次へ」を押す（OAuth 2.1 DCR で自動構成されます）</li>
-              <li>認可画面で <code>ADMIN_PASSCODE</code> を入力して許可すると完了！</li>
-            </ol>
-            <div class="mini-stats">
-              <div><span class="label">MCPツール数</span><strong id="stat-tools">-</strong></div>
-              <div><span class="label">OAuth認可済みクライアント</span><strong id="stat-clients">-</strong></div>
-              <div><span class="label">Chrome状態</span><strong id="stat-chrome">-</strong></div>
+          <div class="stack">
+            <div class="card">
+              <div class="card-header">
+                <h2>Geminiアプリ接続用 HTTPS MCP URL</h2>
+                <span id="auth-mode-pill" class="pill info">OAuth 2.1</span>
+              </div>
+              <p class="muted-text">
+                PCやスマホの <strong>Gemini Webアプリ（gemini.google.com）</strong> で一度登録すると、スマホのGeminiアプリからもそのままGoogle Vidsを自動編集できます。
+              </p>
+              <div class="copy-box">
+                <code id="mcp-url-display">読み込み中...</code>
+                <button id="copy-mcp-btn" class="btn small primary">コピー</button>
+              </div>
+
+              <!-- Codespaces Public Port Notice -->
+              <div id="codespaces-box" class="sub-panel hidden">
+                <div class="sub-panel-head">
+                  <strong>GitHub Codespaces 公開ポート設定</strong>
+                  <span class="pill warn">Public 必須</span>
+                </div>
+                <p class="muted-text small-margin">
+                  Codespaces のポート <code>8080</code> が <strong>Private</strong> のままだと、Gemini からの接続が GitHub ログイン画面へリダイレクトされ「サポートしていない認証方法」エラーになります。Ports タブで <code>8080</code> を <strong>Public</strong> にするか、下の Cloudflare HTTPS トンネルを使ってください。
+                </p>
+                <div class="btn-row compact">
+                  <button id="btn-cs-public" class="btn small secondary">ポート 8080 を Public に設定 (自動試行)</button>
+                </div>
+              </div>
+
+              <!-- Cloudflare HTTPS Tunnel Panel -->
+              <div class="sub-panel">
+                <div class="sub-panel-head">
+                  <strong>Cloudflare HTTPS トンネル（プロキシ干渉回避）</strong>
+                  <span id="tunnel-pill" class="pill muted">停止中</span>
+                </div>
+                <p class="muted-text small-margin">
+                  Codespaces プロキシによるリダイレクトを完全に回避できる<strong>標準の HTTPS Streamable HTTP MCP URL</strong>（<code>https://*.trycloudflare.com/mcp</code>）を1クリックで発行します。
+                </p>
+                <div id="tunnel-url-box" class="copy-box hidden">
+                  <code id="tunnel-mcp-display"></code>
+                  <button id="copy-tunnel-btn" class="btn small primary">コピー</button>
+                </div>
+                <div id="tunnel-error" class="alert error hidden"></div>
+                <div class="btn-row compact">
+                  <button id="btn-tunnel-start" class="btn small primary">Cloudflare HTTPS トンネルを起動</button>
+                  <button id="btn-tunnel-stop" class="btn small danger hidden">トンネルを停止</button>
+                </div>
+              </div>
+
+              <!-- OAuth Self-Diagnostics Panel -->
+              <div class="sub-panel">
+                <div class="sub-panel-head">
+                  <strong>外部公開 & OAuth 2.1 自己診断</strong>
+                  <span id="diag-overall-pill" class="pill muted">未実行</span>
+                </div>
+                <p class="muted-text small-margin">
+                  Cookie なし（Gemini サーバーと同じ条件）で <code>/health</code>・<code>HEAD /mcp</code>・<code>/.well-known/*</code> を検証し、接続エラーの原因を即特定します。
+                </p>
+                <div class="btn-row compact">
+                  <button id="btn-run-diag" class="btn small secondary">通常 URL を自己診断</button>
+                  <button id="btn-run-diag-tunnel" class="btn small secondary hidden">トンネル URL を自己診断</button>
+                </div>
+                <div id="diag-results" class="diag-list hidden"></div>
+              </div>
+
+              <ol class="steps-list">
+                <li><strong>gemini.google.com</strong> を開き、左メニューの <strong>設定 → 連携アプリ（Connected Apps）</strong>（または <strong>カスタマイズ → コネクタ</strong>）を開く</li>
+                <li>「カスタムアプリ」の <strong>カスタムアプリを追加（+ Custom）</strong> を押す</li>
+                <li>上の <strong>HTTPS MCP URL</strong> を貼り付けて「次へ」を押す（OAuth 2.1 DCR で自動登録されます）</li>
+                <li>認可画面で <code>ADMIN_PASSCODE</code> を入力して許可すると完了！</li>
+              </ol>
+              <div class="mini-stats">
+                <div><span class="label">MCPツール数</span><strong id="stat-tools">-</strong></div>
+                <div><span class="label">OAuthクライアント</span><strong id="stat-clients">-</strong></div>
+                <div><span class="label">Chrome状態</span><strong id="stat-chrome">-</strong></div>
+              </div>
             </div>
           </div>
 
-          <div class="card">
-            <div class="card-header">
-              <h2>Google Vids ブラウザログイン（ローカルPC不要）</h2>
-              <span id="vids-login-pill" class="pill muted">未確認</span>
-            </div>
-            <p class="muted-text">
-              クラウド上の Chrome をこの画面から直接操作して Google アカウントにログインできます。一度ログインすればセッションは保持されます。
-            </p>
-            <div class="btn-row">
-              <button id="btn-launch-chrome" class="btn primary">Chromeを起動</button>
-              <button id="btn-check-vids" class="btn secondary">Vids状態を確認</button>
-              <button id="btn-check-plan" class="btn secondary">プラン枠を確認</button>
-              <button id="btn-capture-shot" class="btn ghost">画面キャプチャ</button>
-            </div>
-            <div id="vids-status-output" class="code-box hidden"></div>
+          <div class="stack">
+            <div class="card">
+              <div class="card-header">
+                <h2>Google Vids ブラウザログイン（ローカルPC不要）</h2>
+                <span id="vids-login-pill" class="pill muted">未確認</span>
+              </div>
+              <p class="muted-text">
+                クラウド上の Chrome をこの画面から直接操作して Google アカウントにログインできます。一度ログインすればセッションは保持されます。
+              </p>
+              <div class="btn-row">
+                <button id="btn-launch-chrome" class="btn primary">Chromeを起動</button>
+                <button id="btn-check-vids" class="btn secondary">Vids状態を確認</button>
+                <button id="btn-check-plan" class="btn secondary">プラン枠を確認</button>
+                <button id="btn-capture-shot" class="btn ghost">画面キャプチャ</button>
+              </div>
+              <div id="vids-status-output" class="code-box hidden"></div>
 
-            <div class="vnc-section">
-              <div class="vnc-toolbar">
-                <strong>リモートChrome画面 (noVNC)</strong>
-                <div class="btn-row compact">
-                  <button id="btn-toggle-vnc" class="btn small primary">リモートブラウザを開く</button>
-                  <a id="link-vnc-full" class="btn small ghost" href="/vnc/vnc.html?autoconnect=true&resize=scale&path=vnc/websockify" target="_blank" rel="noopener">別タブで開く ↗</a>
+              <div class="vnc-section">
+                <div class="vnc-toolbar">
+                  <strong>リモートChrome画面 (noVNC)</strong>
+                  <div class="btn-row compact">
+                    <button id="btn-toggle-vnc" class="btn small primary">リモートブラウザを開く</button>
+                    <a id="link-vnc-full" class="btn small ghost" href="/vnc/vnc.html?autoconnect=true&resize=scale&path=vnc/websockify" target="_blank" rel="noopener">別タブで開く ↗</a>
+                  </div>
+                </div>
+                <div id="vnc-unavailable" class="alert warn hidden">
+                  現在 noVNC は未起動です（Dockerクラウド環境で起動するとここから直接Googleログインできます）。
+                </div>
+                <div id="vnc-container" class="vnc-frame-wrap hidden">
+                  <iframe id="vnc-iframe" title="Remote Chrome for Google Vids" allow="clipboard-read; clipboard-write"></iframe>
                 </div>
               </div>
-              <div id="vnc-unavailable" class="alert warn hidden">
-                現在 noVNC は未起動です（Dockerクラウド環境で起動するとここから直接Googleログインできます）。
+            </div>
+
+            <!-- Manual OAuth Client Management -->
+            <div class="card">
+              <div class="card-header">
+                <h2>OAuth 2.1 クライアント管理（手動発行 / 連携解除）</h2>
+                <button id="btn-refresh-clients" class="btn small ghost">更新</button>
               </div>
-              <div id="vnc-container" class="vnc-frame-wrap hidden">
-                <iframe id="vnc-iframe" title="Remote Chrome for Google Vids" allow="clipboard-read; clipboard-write"></iframe>
+              <p class="muted-text">
+                通常は URL 入力だけ（DCR 自動登録）で接続できますが、Gemini の「詳細設定（Client ID / Client Secret）」に手動入力したい場合はここから Google 公式6コールバック付きクライアントを発行できます。
+              </p>
+              <form id="create-client-form" class="inline-form">
+                <input id="manual-client-name" type="text" placeholder="クライアント名（例: Gemini Main）" />
+                <button type="submit" class="btn small primary">Gemini用クライアント発行</button>
+              </form>
+
+              <div id="new-client-secret-box" class="secret-reveal hidden">
+                <div class="secret-reveal-head">
+                  <strong>発行された認証情報（Secret はこの1回のみ表示）</strong>
+                  <button id="btn-close-secret" class="btn small ghost">閉じる</button>
+                </div>
+                <div class="secret-row">
+                  <span>Client ID</span>
+                  <code id="created-client-id"></code>
+                  <button id="copy-client-id" class="btn small secondary">コピー</button>
+                </div>
+                <div class="secret-row">
+                  <span>Client Secret</span>
+                  <code id="created-client-secret"></code>
+                  <button id="copy-client-secret" class="btn small secondary">コピー</button>
+                </div>
               </div>
+
+              <div id="oauth-clients-list" class="clients-list"></div>
             </div>
           </div>
         </div>
@@ -131,12 +220,28 @@
       <!-- TAB 3: Live Monitor, Logs & Screenshots -->
       <section id="tab-monitor" class="tab-panel">
         <div class="grid-2-wide">
-          <div class="card">
-            <div class="card-header">
-              <h2>ツール実行ログ（リアルタイム）</h2>
-              <button id="btn-refresh-logs" class="btn small ghost">更新</button>
+          <div class="stack">
+            <div class="card">
+              <div class="card-header">
+                <h2>OAuth / MCP 受信リクエストログ（リアルタイム）</h2>
+                <div class="btn-row compact">
+                  <button id="btn-refresh-http-logs" class="btn small ghost">更新</button>
+                  <button id="btn-clear-http-logs" class="btn small ghost">クリア</button>
+                </div>
+              </div>
+              <p class="muted-text">
+                Gemini 側から <code>HEAD /mcp</code>・<code>/.well-known/*</code>・<code>/oauth/register</code>・<code>/oauth/token</code> が届いているかリアルタイムで確認できます。ここに何も出ない場合は外部ポートがブロックされています。
+              </p>
+              <div id="http-logs-list" class="http-logs-list"></div>
             </div>
-            <div id="logs-list" class="logs-list"></div>
+
+            <div class="card">
+              <div class="card-header">
+                <h2>ツール実行ログ（リアルタイム）</h2>
+                <button id="btn-refresh-logs" class="btn small ghost">更新</button>
+              </div>
+              <div id="logs-list" class="logs-list"></div>
+            </div>
           </div>
 
           <div class="stack">
